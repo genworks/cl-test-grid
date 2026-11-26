@@ -183,6 +183,11 @@
     ("egcl"    :image "egcl:0.0.11-trixie-gnu" :arches ("amd64" "arm64")
                :polyfill "polyfills/egcl.sexp" :prebuild ("cl-unicode")
                :lisp ,(make-instance 'lisp-exe:egcl :exe-path "egcl"))
+    ;; clysm: Common Lisp compiled to WebAssembly GC, run by Node.js;
+    ;; WebAssembly is the same on every architecture.  The stock
+    ;; Quicklisp client loads it as it is (ql-impl knows clysm).
+    ("clysm"   :image "clysm:0.1.875-trixie" :arches ("amd64" "arm64")
+               :lisp ,(make-instance 'lisp-exe:clysm :exe-path "clysm"))
     ("allegro" :image "allegro:11.0express-trixie" :arches ("amd64" "arm64")
                :lisp ,(make-instance 'lisp-exe:acl :exe-path "alisp")
                :run-args ("--env" "I_AGREE_TO_ALLEGRO_EXPRESS_LICENSE=yes")

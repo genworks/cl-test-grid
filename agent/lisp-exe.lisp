@@ -36,6 +36,7 @@
            #:abcl-launcher
            #:dotcl
            #:egcl
+           #:clysm
 
            ;; a lisp-exe run in a Docker container
            #:docker
@@ -161,6 +162,8 @@ Otherwise he may just ignore the condition."))
 
 (defclass dotcl (single-exe-lisp-exe) ())
 (defclass egcl (single-exe-lisp-exe) ())
+;; clysm under Node.js, its command as its npm package installs it
+(defclass clysm (single-exe-lisp-exe) ())
 
 ;; A lisp run in a Docker container, a fresh container for every child
 ;; process; for example the images of https://hub.docker.com/u/clfoundation,
@@ -449,6 +452,12 @@ honors it.")
   (cons (exe-path lisp-exe)
         `("--no-init"
           "--eval" ,(format nil "(progn ~{~A~^ ~})" form-strings))))
+
+;; clysm's eval command takes the forms as its arguments, reads each
+;; after the one before has run, and exits after the last: with the
+;; status Lisp asks for, 2 when a form signals an unhandled error.
+(defmethod make-command-line ((lisp-exe clysm) form-strings)
+  (list* (exe-path lisp-exe) "eval" "--no-userinit" form-strings))
 
 ;;; Timeouts: waiting for the process and killing the process tree on timeout;
 ;;; also detecting the machine hibernation while the process is running.
