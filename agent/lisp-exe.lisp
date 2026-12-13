@@ -37,6 +37,7 @@
            #:dotcl
            #:egcl
            #:clysm
+           #:miser
 
            ;; a lisp-exe run in a Docker container
            #:docker
@@ -164,6 +165,8 @@ Otherwise he may just ignore the condition."))
 (defclass egcl (single-exe-lisp-exe) ())
 ;; clysm under Node.js, its command as its npm package installs it
 (defclass clysm (single-exe-lisp-exe) ())
+;; Miser's miser executable, which holds its own world
+(defclass miser (single-exe-lisp-exe) ())
 
 ;; A lisp run in a Docker container, a fresh container for every child
 ;; process; for example the images of https://hub.docker.com/u/clfoundation,
@@ -458,6 +461,12 @@ honors it.")
 ;; status Lisp asks for, 2 when a form signals an unhandled error.
 (defmethod make-command-line ((lisp-exe clysm) form-strings)
   (list* (exe-path lisp-exe) "eval" "--no-userinit" form-strings))
+
+;; Miser evaluates its -e forms in order, reading each after the one
+;; before has run, and exits after the last: with the status Lisp asks
+;; for, 1 when a form signals an unhandled error.  It reads no init file.
+(defmethod make-command-line ((lisp-exe miser) form-strings)
+  (cons (exe-path lisp-exe) (prepend-each "-e" form-strings)))
 
 ;;; Timeouts: waiting for the process and killing the process tree on timeout;
 ;;; also detecting the machine hibernation while the process is running.

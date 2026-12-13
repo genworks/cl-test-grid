@@ -188,6 +188,15 @@
     ;; Quicklisp client loads it as it is (ql-impl knows clysm).
     ("clysm"   :image "clysm:0.1.875-trixie" :arches ("amd64" "arm64")
                :lisp ,(make-instance 'lisp-exe:clysm :exe-path "clysm"))
+    ;; Miser: bytecode for a small VM in C, built natively for each
+    ;; architecture.  The stock Quicklisp client loads in it and loads
+    ;; systems, but has no DIRECTORY-ENTRIES and no network layer for
+    ;; it: the preferred lisp writes the local-projects index before the
+    ;; pass, and the releases Miser loads are the ones SBCL's passes have
+    ;; downloaded into the shared Quicklisp (a trial of Miser alone, in
+    ;; a Quicklisp with nothing downloaded, fails its loads).
+    ("miser"   :image "miser:0.0.1-trixie" :arches ("amd64" "arm64")
+               :lisp ,(make-instance 'lisp-exe:miser :exe-path "miser"))
     ("allegro" :image "allegro:11.0express-trixie" :arches ("amd64" "arm64")
                :lisp ,(make-instance 'lisp-exe:acl :exe-path "alisp")
                :run-args ("--env" "I_AGREE_TO_ALLEGRO_EXPRESS_LICENSE=yes")
