@@ -793,6 +793,14 @@ claim by another agent stands."
       (when manifest
         (remove-polyfill agent manifest-file)
         (prefetch agent manifest-file))
+      ;; CLEAR-LOCAL-PROJECTS took the index away, and Quicklisp rebuilds
+      ;; it in whichever lisp looks next, through DIRECTORY-ENTRIES, which
+      ;; its client implements for a fixed list of lisps (not EGCL or
+      ;; Miser).  A lisp that is not on the list fails every load unless
+      ;; another one has looked first, and the preferred lisp is skipped
+      ;; when it has tested this lib-world already: so it writes the
+      ;; index now, as before an overlay's pass.
+      (refresh-local-projects agent)
       (test-grid-agent:main agent)
       (dolist (overlay *overlays*)
         (test-overlay agent overlay)))
