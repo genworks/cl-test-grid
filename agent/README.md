@@ -152,12 +152,6 @@ entry's stock and polyfilled results side by side in
 release passes: the manifest is meant to shrink to nothing as the
 patches reach upstream.
 
-A lisp that needs no polyfill, but whose Quicklisp client cannot
-download (Miser), is given `:own-quicklisp t :prefetch <its feature>` in
-the catalog instead: its own agent and private Quicklisp, which SBCL
-fills before the pass, with the whole dist or with the projects asked
-for and what they depend on.
-
 A lisp whose vendor publishes a dist of patched libraries that the
 lisp installs into any Quicklisp it touches (dotcl) names that dist in
 its manifest (`:vendor-dist`) as the base its entries are layered on,
