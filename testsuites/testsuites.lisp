@@ -116,6 +116,12 @@ the system-not-found error, returning nil in this case."
              (return-from try-quickload)))))
     (ql:quickload system-name)))
 
+(defun quickload-any (&rest system-names)
+  "Quickloads the first of SYSTEM-NAMES that the dist has, and returns
+its name. For test systems that were renamed: name the newest first."
+  (or (find-if #'try-quickload system-names)
+      (error "None of the systems ~{~A~^, ~} is found." system-names)))
+
 (defun clean-rt (&optional (rt-package :rtest))
   (require-impl "rt-api")
   (rt-api:clean rt-package))
@@ -164,6 +170,49 @@ the system-not-found error, returning nil in this case."
   (let ((result (hu.dwim.stefil-api:run-test-suite test-suite-spec)))
     (list :failed-tests (hu.dwim.stefil-api:failed-tests result)
           :known-to-fail '())))
+
+(defun run-fiasco-package-tests (package-name)
+  "Runs the Fiasco suite bound to the package; Fiasco must be loaded."
+  (flet ((call (name &rest args)
+           (apply (read-from-string (format nil "fiasco::~A" name)) args)))
+    (let ((results (nth-value 1 (call "run-package-tests"
+                                      :package (find-package package-name)))))
+      (list :failed-tests
+            (remove-duplicates
+             (loop for result in results
+                   append (loop for failure in (call "failures-of" result)
+                                collect (string-downcase
+                                         (call "name-of"
+                                               (call "test-of"
+                                                     (call "context-of" failure))))))
+             :test #'string=)
+            :known-to-fail '()))))
+
+(defun run-try-package-tests (package-name)
+  "Runs all the tests of the package with Try; Try must be loaded."
+  (let ((verdict-type (read-from-string "try:verdict"))
+        (fail-type (read-from-string "try:fail"))
+        (failed '()))
+    (labels ((call (name &rest args)
+               (apply (read-from-string (format nil "try::~A" name)) args))
+             (walk (trial)
+               ;; a failed trial with no failed trial below it is a failed test
+               (let ((failed-below nil))
+                 (dolist (event (call "children" trial))
+                   (when (and (typep event verdict-type)
+                              (typep event fail-type))
+                     (setf failed-below t)
+                     (walk (call "trial" event))))
+                 (when (and (not failed-below)
+                            (typep (call "verdict" trial) fail-type))
+                   (pushnew (string-downcase
+                             (princ-to-string (call "test-name" trial)))
+                            failed :test #'string=)))))
+      (walk (call "try" (find-package package-name)
+                  :debug nil
+                  :collect (read-from-string "try:unexpected")
+                  :stream *standard-output*)))
+    (list :failed-tests failed :known-to-fail '())))
 
 (defun run-clunit-test-suite (test-suite-name)
   (require-impl "clunit-api")
@@ -326,7 +375,7 @@ the system-not-found error, returning nil in this case."
   ;; first load cl-ppcre-unicode, because otherwise
   ;; current quicklisp can not find cl-ppcre-unicode-test
   (quicklisp:quickload :cl-ppcre-unicode)
-  (quicklisp:quickload :cl-ppcre-unicode-test)
+  (quickload-any :cl-ppcre-unicode/test :cl-ppcre-unicode-test)
 
   ;; copy/paste from cl-ppcre-unicode.asd
   (funcall (intern (symbol-name :run-all-tests) (find-package :cl-ppcre-test))
@@ -401,7 +450,8 @@ the system-not-found error, returning nil in this case."
 
   ;; loading the tests code:
   (or
-   ;; in the most recent version of cl-fad, the tests have their own ASDF system
+   ;; in recent versions of cl-fad, the tests have their own ASDF system
+   (try-quickload :cl-fad/test)
    (ignore-errors (quicklisp:quickload :cl-fad-test) t)
    ;; in older versions the tests are just kept in a single file
    (let ((test-file (or (probe-file (asdf:system-relative-pathname :cl-fad "fad.test.lisp"))
@@ -436,7 +486,15 @@ the system-not-found error, returning nil in this case."
 
 (defmethod libtest ((library-name (eql :trivial-backtrace)))
   ;; The test framework used: lift.
-  (quicklisp:quickload :trivial-backtrace-test)
+  (unless (try-quickload :trivial-backtrace-test)
+    ;; the 2026-11-29 dist does not list the test system, though the
+    ;; release has it. A test divides by zero on purpose, which SBCL
+    ;; warns about, and ASDF must not take for a failed build.
+    (quicklisp:quickload '(:trivial-backtrace :lift))
+    (load (asdf:system-relative-pathname :trivial-backtrace
+                                         "trivial-backtrace-test.asd"))
+    (let ((asdf:*compile-file-failure-behaviour* :warn))
+      (asdf:load-system :trivial-backtrace-test)))
   (run-lift-test-suite :trivial-backtrace-test))
 
 (defmethod libtest ((library-name (eql :puri)))
@@ -579,7 +637,7 @@ The test system renamed, and quicklisp / asdf can not find it anymore, as of 202
     ;; quicklisp (some versions of, see issue #1)
     (quicklisp:quickload :cl-json)
 
-    (quicklisp:quickload :cl-json.test)
+    (quickload-any :cl-json/test :cl-json.test)
     (run-fiveam-test-suite (intern (symbol-name '#:json) :json-test))))
 
 (defmethod libtest ((library-name (eql :cl-containers)))
@@ -645,7 +703,10 @@ So Quicklisp can does not index it and can not load.
     ;; in old versions the systems was named :named-readtables-test
     (ql:system-not-found () (ql:quickload :named-readtables-test)))
 
-  (run-rt-test-suite :named-readtables-test))
+  (if (find-package '#:try)
+      ;; since the 2026-11-29 dist at the latest, the tests use Try
+      (run-try-package-tests :named-readtables-test)
+      (run-rt-test-suite :named-readtables-test)))
 
 (defmethod libtest ((library-name (eql :arnesi)))
   ;; test framework used: FiveAM
@@ -656,9 +717,11 @@ So Quicklisp can does not index it and can not load.
 (defmethod libtest ((library-name (eql :local-time)))
   (cond
     ((try-quickload :local-time/test)
-     ;; new version
-     ;; test framework used: hu.dwim.stefil
-     (run-hu.dwim.stefil-test-suite (read-from-string "local-time.test::test")))
+     (if (find-package '#:fiasco)
+         ;; newest version
+         (run-fiasco-package-tests :local-time.test)
+         ;; test framework used: hu.dwim.stefil
+         (run-hu.dwim.stefil-test-suite (read-from-string "local-time.test::test"))))
     ((try-quickload :local-time.test)
      ;; old version
      ;; test framework used: stefil
@@ -857,7 +920,7 @@ https://github.com/quicklisp/quicklisp-controller/issues/6
 
   ;; The test framework used: custom.
   (ql:quickload :cl-interpol)
-  (ql:quickload :cl-interpol-test)
+  (quickload-any :cl-interpol/test :cl-interpol-test)
   (funcall (read-from-string "cl-interpol-test:run-all-tests")))
 
 ;; Decided not to add Lift now.
@@ -912,7 +975,7 @@ https://github.com/quicklisp/quicklisp-controller/issues/6
 (defmethod libtest ((library-name (eql :ieee-floats)))
   ;; test framework used: FiveAM
   (ql:quickload :ieee-floats)
-  (ql:quickload :ieee-floats-tests)
+  (quickload-any :ieee-floats/tests :ieee-floats-tests)
   (run-fiveam-test-suite :ieee-floats))
 
 (defmethod libtest ((library-name (eql :cl-project)))
@@ -1024,7 +1087,7 @@ https://github.com/quicklisp/quicklisp-controller/issues/6
 (defmethod libtest ((library-name (eql :bknr-datastore)))
   ;; test framework used: FiveAM
   (ql:quickload :bknr.datastore)
-  (ql:quickload :bknr.datastore.test)
+  (quickload-any :bknr.datastore/test :bknr.datastore.test)
   (run-fiveam-test-suite :bknr.datastore))
 
 (defmethod libtest ((library-name (eql :yaclml)))
@@ -1138,11 +1201,8 @@ Test framework changed from cl-test-more to prove.
 (defmethod libtest ((library-name (eql :cl-6502)))
   ;; The test framework used: fiveam.
   (quicklisp:quickload :cl-6502)
-  (handler-case (ql:quickload :cl-6502-test)
-    ;; in old versions the system was named cl-6502-tests
-    (ql:system-not-found ()
-      (format t "Failed to load cl-6502-test - ql:system-not-found. Probably we deal with an old version where the system was called cl-6502-testS. Trying it...~%")
-      (ql:quickload :cl-6502-tests)))
+  ;; the system's names, newest first
+  (quickload-any :cl-6502/test :cl-6502-test :cl-6502-tests)
   (run-fiveam-test-suite (read-from-string "6502-tests::6502-tests")))
 
 #|
@@ -1186,8 +1246,12 @@ Test framework changed from cl-test-more to prove.
 
 (defmethod libtest ((library-name (eql :track-best)))
   ;; The test framework used: nst.
-  (quicklisp:quickload :track-best-tests)
-  (run-nst-test-suites :track-best-tests))
+  (if (try-quickload :track-best/tests)
+      (run-nst-test-suites :track-best/tests)
+      (progn
+        ;; old version
+        (quicklisp:quickload :track-best-tests)
+        (run-nst-test-suites :track-best-tests))))
 
 #|
 "system-not-found: cleric-test" not found, because of https://github.com/flambard/CLERIC/issues/13
