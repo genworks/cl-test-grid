@@ -188,6 +188,14 @@ directory; one that will not be back has its claims released by
 _store-release-claims.sh_ (by agent id, implementation or lib-world),
 or they expire on their own after two days.
 
+A few projects that failed through a mistake of the harness are tested
+again without repeating the pass.  Name them in `TEST_GRID_PROJECTS` and
+give a fresh `TEST_GRID_WORK_DIR` (the old one's record says the lisps
+are done).  When the new results are in,
+_store-remove-superseded.sh_ `"<dist>" <project>,<project>...` lists the
+older results they replace, and with `--apply` removes them.  A result
+with no newer one stays.
+
 Volunteering a machine
 ----------------------
 
