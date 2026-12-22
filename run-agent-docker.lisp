@@ -127,7 +127,9 @@
 ;;; :image is the name under the prefix (Docker Hub's clfoundation/,
 ;;; or common-lisp.net's registry, which carries the same tags);
 ;;; :arches says where the image is built; :in-devel that cl-devel
-;;; carries the lisp too.
+;;; carries the lisp too; :prefetch, for a lisp whose Quicklisp client
+;;; cannot download and that has no :polyfill manifest (which prefetches
+;;; anyway), names the lisp's feature and wants :own-quicklisp beside it.
 (defparameter *image-prefix* (env "TEST_GRID_IMAGE_PREFIX" "clfoundation/"))
 
 (defparameter *devel-image* (env "TEST_GRID_DEVEL_IMAGE"))
@@ -192,10 +194,13 @@
     ;; architecture.  The stock Quicklisp client loads in it and loads
     ;; systems, but has no DIRECTORY-ENTRIES and no network layer for
     ;; it: the preferred lisp writes the local-projects index before the
-    ;; pass, and the releases Miser loads are the ones SBCL's passes have
-    ;; downloaded into the shared Quicklisp (a trial of Miser alone, in
-    ;; a Quicklisp with nothing downloaded, fails its loads).
+    ;; pass, and :prefetch has it download the releases too.  Not from
+    ;; the shared Quicklisp: that holds what the other lisps happened to
+    ;; download there, which is little on a machine that runs them in
+    ;; parallel, and every load of a missing release would be recorded
+    ;; as Miser's failure.
     ("miser"   :image "miser:0.2.1-trixie" :arches ("amd64" "arm64")
+               :own-quicklisp t :prefetch :miser
                :lisp ,(make-instance 'lisp-exe:miser :exe-path "miser"))
     ("allegro" :image "allegro:11.0express-trixie" :arches ("amd64" "arm64")
                :lisp ,(make-instance 'lisp-exe:acl :exe-path "alisp")
@@ -313,7 +318,8 @@
     (list :names (mapcar #'first entries) :agent agent
           ;; the manifest of a lisp alone in its agent, if it has one
           :polyfill (let ((manifest (and (null (rest entries)) (getf (rest (first entries)) :polyfill))))
-                      (and manifest (merge-pathnames manifest *this-dir*))))))
+                      (and manifest (merge-pathnames manifest *this-dir*)))
+          :prefetch (and (null (rest entries)) (getf (rest (first entries)) :prefetch)))))
 
 (defun own-agent-p (entry)
   "An entry whose lisp runs from an agent and a Quicklisp of its own."
@@ -602,23 +608,22 @@ wants cl-smtp), and the prefetch must know."
                     append (rest system)))
        :test #'string=))))
 
-(defun prefetch (agent manifest-file)
+(defun prefetch (agent feature)
   "Has the preferred lisp fetch and unpack what the coming pass needs
 into the agent's Quicklisp (installing the Quicklisp first if need
 be): the lisp under test may not be able to download for itself.
 The overlays are cloned here too, so their branches' dependencies
-are among what is fetched."
+are among what is fetched; FEATURE is the lisp's, for reading them."
   (ensure-quicklisp agent)
   (let ((members (loop for overlay in *overlays* append (overlay-members overlay))))
     (dolist (member members)
       (fetch-overlay agent member))
-    (let* ((feature (getf (tg-polyfill:read-manifest manifest-file) :feature))
-           (names (when *projects*
-                    (remove-duplicates
-                     (append *projects*
-                             (mapcar (lambda (member) (getf member :project)) members)
-                             (loop for member in members append (overlay-dependencies agent member feature)))
-                     :test #'string=))))
+    (let ((names (when *projects*
+                   (remove-duplicates
+                    (append *projects*
+                            (mapcar (lambda (member) (getf member :project)) members)
+                            (loop for member in members append (overlay-dependencies agent member feature)))
+                    :test #'string=))))
       (format t "~&Prefetching ~:[the whole dist~;~:*~{~A~^, ~} and their dependencies~] ...~%" names)
       (finish-output)
       (format t "~&Prefetched: ~A releases installed.~%"
@@ -781,7 +786,8 @@ claim by another agent stands."
 (dolist (entry *agents*)
   (let* ((agent (getf entry :agent))
          (manifest-file (getf entry :polyfill))
-         (manifest (and manifest-file (tg-polyfill:read-manifest manifest-file))))
+         (manifest (and manifest-file (tg-polyfill:read-manifest manifest-file)))
+         (prefetch-feature (or (getf manifest :feature) (getf entry :prefetch))))
     (format t "~&Agent for ~{~A~^, ~}, work directory ~A~@[, polyfill ~A~]~%"
             (getf entry :names) (test-grid-agent:work-dir agent) manifest-file)
     (finish-output)
@@ -791,8 +797,9 @@ claim by another agent stands."
     (let ((lisp-exe:*prelude-forms* (getf manifest :stock-forms)))
       (clear-local-projects agent)
       (when manifest
-        (remove-polyfill agent manifest-file)
-        (prefetch agent manifest-file))
+        (remove-polyfill agent manifest-file))
+      (when prefetch-feature
+        (prefetch agent prefetch-feature))
       ;; CLEAR-LOCAL-PROJECTS took the index away, and Quicklisp rebuilds
       ;; it in whichever lisp looks next, through DIRECTORY-ENTRIES, which
       ;; its client implements for a fixed list of lisps (not EGCL or
@@ -812,7 +819,7 @@ claim by another agent stands."
                (merge-pathnames "polyfilled/quicklisp/" (test-grid-agent:work-dir agent)))))
         (clear-local-projects agent)
         (let ((lib-world (install-polyfill agent manifest-file)))
-          (prefetch agent manifest-file)
+          (prefetch agent prefetch-feature)
           (test-polyfilled agent lib-world)
           (dolist (overlay *overlays*)
             (test-overlay agent overlay :base lib-world)))))))
