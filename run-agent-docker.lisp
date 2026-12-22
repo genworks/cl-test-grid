@@ -195,7 +195,7 @@
     ;; pass, and the releases Miser loads are the ones SBCL's passes have
     ;; downloaded into the shared Quicklisp (a trial of Miser alone, in
     ;; a Quicklisp with nothing downloaded, fails its loads).
-    ("miser"   :image "miser:0.0.1-trixie" :arches ("amd64" "arm64")
+    ("miser"   :image "miser:0.2.1-trixie" :arches ("amd64" "arm64")
                :lisp ,(make-instance 'lisp-exe:miser :exe-path "miser"))
     ("allegro" :image "allegro:11.0express-trixie" :arches ("amd64" "arm64")
                :lisp ,(make-instance 'lisp-exe:acl :exe-path "alisp")
